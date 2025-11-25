@@ -5,11 +5,15 @@ import com.ecommerce.project.dto.UserLoginDTO;
 import com.ecommerce.project.entity.User;
 import com.ecommerce.project.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.CachePut;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class UserServiceImpl implements UserService {
 
     private final UserRepository userRepository;
@@ -35,7 +39,10 @@ public class UserServiceImpl implements UserService {
         }
         // If role is not provided or invalid, keep default USER role
 
-        return userRepository.save(user);
+        User saved = userRepository.save(user);
+        log.info("Registered new user with ID: {}", saved.getId());
+        
+        return saved;
     }
 
     @Override
@@ -48,29 +55,38 @@ public class UserServiceImpl implements UserService {
             throw new RuntimeException("Invalid email or password");
         }
 
+        log.info("User {} logged in successfully", user.getId());
         return user;
     }
 
     @Override
+    @Cacheable(value = "users", key = "#userId")
     public User getUserById(String userId) {
+        log.info("Fetching user with ID: {} from database", userId);
         return userRepository.findById(userId)
                 .orElseThrow(() -> new RuntimeException("User not found"));
     }
 
     @Override
+    @CachePut(value = "users", key = "#userId")
     public User addAddress(String userId, User.Address address) {
 
         User user = getUserById(userId);
 
         user.getAddresses().add(address);
 
-        return userRepository.save(user);
+        User updated = userRepository.save(user);
+        log.info("Added address for user {} - Cache updated", userId);
+        
+        return updated;
     }
 
     @Override
+    @CachePut(value = "users", key = "#userId")
     public void deleteAddress(String userId, String addressId) {
         User user = getUserById(userId);
         user.getAddresses().removeIf(addr -> addr.getAddressId().equals(addressId));
         userRepository.save(user);
+        log.info("Deleted address {} for user {} - Cache updated", addressId, userId);
     }
 }

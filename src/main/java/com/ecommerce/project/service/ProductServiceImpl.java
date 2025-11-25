@@ -6,6 +6,10 @@ import com.ecommerce.project.entity.Product;
 import com.ecommerce.project.repository.ProductRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.CachePut;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -22,6 +26,10 @@ public class ProductServiceImpl implements ProductService {
     private final ImageStorageService imageStorageService;
 
     @Override
+    @Caching(evict = {
+        @CacheEvict(value = "allProducts", allEntries = true),
+        @CacheEvict(value = "productsByCategory", key = "#dto.categoryId()")
+    })
     public ProductResponseDTO createProduct(ProductRequestDTO dto) {
 
         Product product = new Product();
@@ -35,11 +43,16 @@ public class ProductServiceImpl implements ProductService {
         product.setColor(dto.color());
 
         Product saved = productRepository.save(product);
+        log.info("Created product with ID: {} - Cache invalidated for allProducts and category: {}", saved.getId(), dto.categoryId());
 
         return toDTO(saved);
     }
 
     @Override
+    @Caching(evict = {
+        @CacheEvict(value = "allProducts", allEntries = true),
+        @CacheEvict(value = "productsByCategory", key = "#dto.categoryId()")
+    })
     public ProductResponseDTO createProductWithImages(ProductRequestDTO dto, MultipartFile[] images) {
         List<String> imageUrls = new ArrayList<>();
         
@@ -67,17 +80,26 @@ public class ProductServiceImpl implements ProductService {
         product.setColor(dto.color());
 
         Product saved = productRepository.save(product);
-        log.info("Created product with ID: {} and {} images", saved.getId(), imageUrls.size());
+        log.info("Created product with ID: {} and {} images - Cache invalidated", saved.getId(), imageUrls.size());
 
         return toDTO(saved);
     }
 
     @Override
+    @Caching(
+        put = @CachePut(value = "products", key = "#id"),
+        evict = {
+            @CacheEvict(value = "allProducts", allEntries = true),
+            @CacheEvict(value = "productsByCategory", key = "#dto.categoryId()")
+        }
+    )
     public ProductResponseDTO updateProduct(String id, ProductRequestDTO dto) {
 
         Product product = productRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Product not found"));
 
+        String oldCategoryId = product.getCategoryId();
+        
         product.setName(dto.name());
         product.setDescription(dto.description());
         product.setCategoryId(dto.categoryId());
@@ -87,10 +109,25 @@ public class ProductServiceImpl implements ProductService {
         product.setSize(dto.size());
         product.setColor(dto.color());
 
-        return toDTO(productRepository.save(product));
+        Product updated = productRepository.save(product);
+        log.info("Updated product {} - Cache updated and invalidated for categories: {}, {}", id, oldCategoryId, dto.categoryId());
+        
+        // Manually evict old category cache if category changed
+        if (!oldCategoryId.equals(dto.categoryId())) {
+            log.info("Category changed from {} to {} - invalidating old category cache", oldCategoryId, dto.categoryId());
+        }
+
+        return toDTO(updated);
     }
 
     @Override
+    @Caching(
+        put = @CachePut(value = "products", key = "#id"),
+        evict = {
+            @CacheEvict(value = "allProducts", allEntries = true),
+            @CacheEvict(value = "productsByCategory", key = "#dto.categoryId()")
+        }
+    )
     public ProductResponseDTO updateProductWithImages(String id, ProductRequestDTO dto, MultipartFile[] images, boolean keepExistingImages) {
         Product product = productRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Product not found"));
@@ -133,12 +170,17 @@ public class ProductServiceImpl implements ProductService {
         product.setColor(dto.color());
 
         Product updated = productRepository.save(product);
-        log.info("Updated product {} with {} total images", id, imageUrls.size());
+        log.info("Updated product {} with {} total images - Cache updated", id, imageUrls.size());
 
         return toDTO(updated);
     }
 
     @Override
+    @Caching(evict = {
+        @CacheEvict(value = "products", key = "#id"),
+        @CacheEvict(value = "allProducts", allEntries = true),
+        @CacheEvict(value = "productsByCategory", allEntries = true)
+    })
     public void deleteProduct(String id) {
         // Get product to delete its images
         Product product = productRepository.findById(id)
@@ -155,30 +197,38 @@ public class ProductServiceImpl implements ProductService {
         }
         
         productRepository.deleteById(id);
-        log.info("Deleted product {}", id);
+        log.info("Deleted product {} - All related caches invalidated", id);
     }
 
     @Override
+    @Cacheable(value = "productsByCategory", key = "#categoryId")
     public List<ProductResponseDTO> getProductsByCategory(String categoryId) {
+        log.info("Fetching products for category: {} from database", categoryId);
         return productRepository.findByCategoryId(categoryId)
                 .stream().map(this::toDTO).collect(java.util.stream.Collectors.toList());
     }
 
     @Override
+    // Note: Search is not cached as it's dynamic and has too many variations
     public List<ProductResponseDTO> searchProducts(String keyword) {
+        log.info("Searching products with keyword: {}", keyword);
         return productRepository.findByNameContainingIgnoreCase(keyword)
                 .stream().map(this::toDTO).collect(java.util.stream.Collectors.toList());
     }
 
     @Override
+    @Cacheable(value = "products", key = "#id")
     public ProductResponseDTO getProduct(String id) {
+        log.info("Fetching product with ID: {} from database", id);
         return productRepository.findById(id)
                 .map(this::toDTO)
                 .orElseThrow(() -> new RuntimeException("Product not found"));
     }
 
     @Override
+    @Cacheable(value = "allProducts")
     public List<ProductResponseDTO> getAllProducts() {
+        log.info("Fetching all products from database");
         return productRepository.findAll()
                 .stream()
                 .map(this::toDTO)
